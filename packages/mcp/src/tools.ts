@@ -3,6 +3,7 @@ import { McpServer, type CallToolResult } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { DEFAULT_DOCS_URLS, DocsIndex } from './docs.ts'
 import { dataResult, errorResult, failure, Redactor } from './guard.ts'
+import { DcaHistoryPages } from './history.ts'
 import { quotePlane } from './quotes.ts'
 import { VERSION } from './version.ts'
 
@@ -141,6 +142,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
   }, { limit: (a) => a.limit }))
 
   const dca = new CarbiumDca({ ...(options.dcaUrl ? { baseUrl: options.dcaUrl } : {}), ...fetchOpt })
+  const history = new DcaHistoryPages(dca, redactor)
   const u64 = z.union([z.string(), z.number()])
   if (io) server.registerTool('carbium_dca', {
     title: 'DCA (dollar-cost averaging) on the Carbium dex',
@@ -148,7 +150,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
     inputSchema: z.object({
       action: z.enum(['quote', 'positions', 'history', 'position', 'health', 'build_open', 'build_update', 'build_withdraw', 'build_close']),
       owner: z.string().optional(), inputMint: z.string().optional(), outputMint: z.string().optional(), amount: u64.optional(), slippageBps: z.number().int().optional(),
-      address: z.string().optional(), after: z.string().optional(), openedSlot: z.number().int().optional(), position: z.string().optional(),
+      address: z.string().optional(), after: z.string().optional().describe('For history, pass next from the previous tool answer with the same owner on this server. These MCP cursors expire after 10 minutes idle or cache eviction; restart without after if expired. For positions, pass the API next cursor.'), openedSlot: z.number().int().optional(), position: z.string().optional(),
       cycles: z.number().int().optional().describe('number of buys; at quote, with owner, the cost then counts the SOL deposit on the DCA\'s own signer'), amountPerCycle: u64.optional(), totalAmount: u64.optional(), intervalSecs: z.number().int().optional(), frequency: z.enum(['hourly', 'daily', 'weekly', 'biweekly', 'monthly']).optional(),
       minOutE6: u64.optional(), maxPrice: z.string().nullable().optional().describe('a decimal string: the most whole input tokens per whole output token, for example "150.5"; null clears it at build_update'), maxSlippageBps: z.number().int().optional(), startAt: z.number().int().optional(), index: z.number().int().optional(), paused: z.boolean().optional(),
       certified: z.boolean().optional().describe('accepted: every new DCA has a signer of its own with or without it. A quote with it needs cycles and owner; it changes nothing else'),
@@ -158,7 +160,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
     switch (a.action) {
       case 'quote': return dca.quote({ inputMint: need(a.inputMint, 'inputMint'), outputMint: need(a.outputMint, 'outputMint'), amount: need(a.amount, 'amount'), ...(a.slippageBps === undefined ? {} : { slippageBps: a.slippageBps }), ...(a.owner ? { owner: a.owner } : {}), ...(a.certified ? { certified: true, owner: need(a.owner, 'owner (with certified)'), cycles: need(a.cycles, 'cycles (with certified)') } : a.cycles === undefined ? {} : { cycles: a.cycles }) })
       case 'positions': return dca.positions(need(a.owner, 'owner'), a.after ? { after: a.after } : {})
-      case 'history': return dca.history(need(a.owner, 'owner'), a.after ? { after: a.after } : {})
+      case 'history': return history.history(need(a.owner, 'owner'), a.after)
       case 'position': return dca.position(need(a.address, 'address'), a.openedSlot === undefined ? {} : { openedSlot: a.openedSlot })
       case 'health': return dca.health()
       case 'build_open': {

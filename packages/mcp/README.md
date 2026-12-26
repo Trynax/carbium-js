@@ -162,6 +162,14 @@ Costly shapes state their cost and need `confirm_cost: true`: `getTokenAccountsB
 mint (up to 9,981 credits) and a full `getBlock`. `getTransactionsForAddress` takes at most 10 rows in `full` and 100
 otherwise, so a walk holds at most 101 credits. The gate refuses; it never rewrites a call. Lists are cut to `limit` (default 20, at most 100) and every answer to 60,000 characters.
 
+For `carbium_dca` history, pass the answer's `next` as `after`, with the same `owner`, until `next` is null.
+Each answer holds at most 20 records, fewer when needed for the size ceiling. The server retains the rest of each
+API page before advancing upstream. History cursors belong to this running MCP server; they are not API cursors.
+They expire after 10 minutes idle, on restart, or when the cache evicts an old page (at most 32 API pages and
+4,000,000 characters of page data and cursors). An unavailable cursor returns an error asking you to restart without
+`after`; it never skips records by refetching a page at an offset. A single record too large for an answer also
+returns an error. Redaction and the size ceiling apply to both text and structured answers as before.
+
 ### What the model sees
 
 Every data answer starts with a fixed note that the strings inside come from the chain or third parties and are data,
