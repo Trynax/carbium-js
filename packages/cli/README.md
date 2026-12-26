@@ -99,13 +99,13 @@ to empty it.
 | sign-in | `login --key` / `--email` / `--wallet` (`--full`, `--accept-terms`), `logout`, `whoami` | |
 | rpc | `rpc <method> [params...]` for 54 served methods (`rpc list`), `--params-json`, `--confirm-cost` | service; none for `getHealth`, `getVersion`, `getSlot`, `getBlockHeight`, `getEpochInfo`, `getLatestBlockhash`, `isBlockhashValid`, `getGenesisHash` |
 | das | `das <method> key=value...` for the 10 DAS methods (`das list`) | service |
-| quote plane | `quote <src> <dst> <amount>` (`--dex`, `--tx-version`, `--user-pubkey <wallet>`, `--xmm 0\|1`, `--usd`), `swap build <quote_id> <pubkey> [--fee-payer pubkey] [--out file]`, `prices <mint...>`, `health` | none (30 calls a minute per IP address in all), or service (Quote module and quote scope; a key without them is left out, and a note on stderr says so) |
+| quote plane | `quote <src> <dst> <amount>` (`--dex`, `--tx-version`, `--user-pubkey <wallet>`, `--usd`), `swap build <quote_id> <pubkey> [--fee-payer pubkey] [--out file]`, `prices <mint...>`, `health` | none (30 calls a minute per IP address in all), or service (Quote module and quote scope; a key without them is left out, and a note on stderr says so) |
 | tails | `ws tail account\|program\|logs\|signature\|slot\|root\|slotsUpdates\|block [arg] --count`, `ws tail price [mint...]`, `stream tail --accounts\|--owners\|--tx-include\|--slots\|--blocks-meta\|--blocks\|--entry`, `stream slot\|block-height\|latest-blockhash\|blockhash-valid\|version\|ping\|replay-info` | service |
 | test | `test [--ws]`, `doctor`, `endpoints` | none; service for `--ws` |
 | keys | `keys list`, `keys save <name>`, `keys create`, `keys rotate`, `keys revoke`, `keys delete`, `keys rename`, `keys scope`, `keys caps`, `keys allowlist`, `keys limits` | account (writes for changes) |
 | webhooks | `webhooks list\|get\|deliveries`, `webhooks create --key-id --url --address... --secret-file`, `update <id> [--url] [--address...] [--name] [--tx-status] [--key-id] [--auth-header-env VAR\|--clear-auth-header]`, `pause`, `resume`, `test`, `rotate --secret-file`, `delete` | account (writes for changes) |
 | account | `usage [--daily\|--hourly\|--latency\|--load\|--quote]`, `balance`, `account`, `account invoices\|payments\|crypto-intent`, `modules`, `modules enable <module>`, `plans` | account |
-| dca | `dca quote\|positions\|history\|position\|health`, `dca build open\|update\|withdraw\|close [--tx-out file]`; every new DCA has a signer of its own, and `dca quote --certified --cycles <n> --owner <wallet>` counts its SOL deposit | none |
+| dca | `dca quote\|positions\|history\|position\|health`, `dca build open\|update\|withdraw\|close [--tx-out file]`; every new DCA has a signer of its own, and `dca quote --cycles <n> --owner <wallet>` counts its SOL deposit | none |
 | tokens | `tokens lookup\|search\|batch\|image` | none |
 | local | `config list\|get\|set\|reset\|profiles\|use`, `completion bash\|zsh\|fish` | |
 

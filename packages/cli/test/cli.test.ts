@@ -465,23 +465,22 @@ test('ws tail --count prints exactly that many when more notifications arrive in
   assert.equal(ws.seen.length, 1, 'no connection for a bad count')
 })
 
-test('dca --certified: the opening and the quote carry it, a quote without --cycles or --owner is refused before any call, and nothing carries it unasked', async (t) => {
+test('dca: a quote carries --cycles without --certified (they were dropped, and the SOL cost lacked the deposit), the signer of an opening comes back, --certified goes out only when it is given, and a quote with it but without --cycles or --owner is refused before any call', async (t) => {
   const { door: d, run } = await door(t)
   const open = ['dca', 'build', 'open', '--owner', 'o', '--in', 'a', '--out', 'b', '--cycles', '2', '--total', '10', '--frequency', 'daily', '--json']
-  const own = await run([...open, '--certified'], ENV)
+  const own = await run(open, ENV)
   assert.equal(own.status, 0, own.stderr)
   assert.deepEqual((JSON.parse(own.stdout) as { signer?: unknown }).signer, { address: 's', certificate: 'Y2VydA==' })
-  assert.equal((await run(open, ENV)).status, 0)
-  assert.deepEqual(bodies(d, 'POST', '/dca/open').map((b) => b['certified']), [true, undefined])
+  assert.equal((await run([...open, '--certified'], ENV)).status, 0)
+  assert.deepEqual(bodies(d, 'POST', '/dca/open').map((b) => b['certified']), [undefined, true])
   const quote = ['dca', 'quote', 'a', 'b', '1']
+  for (const more of [['--cycles', '2'], ['--cycles', '2', '--certified'], []]) assert.equal((await run([...quote, '--owner', 'o', ...more], ENV)).status, 0)
   for (const short of [['--certified'], ['--certified', '--cycles', '2'], ['--certified', '--owner', 'o']]) {
     const r = await run([...quote, ...short], ENV)
     assert.equal(r.status, 2, short.join(' '))
     assert.match(r.stderr, /--certified needs --cycles and --owner/)
   }
-  assert.equal((await run([...quote, '--certified', '--cycles', '2', '--owner', 'o'], ENV)).status, 0)
-  assert.equal((await run([...quote, '--owner', 'o'], ENV)).status, 0)
-  assert.deepEqual(d.seen.filter((s) => s.url.startsWith('/dca/quote')).map((s) => s.url), ['/dca/quote?inputMint=a&outputMint=b&amount=1&owner=o&certified=true&cycles=2', '/dca/quote?inputMint=a&outputMint=b&amount=1&owner=o'])
+  assert.deepEqual(d.seen.filter((s) => s.url.startsWith('/dca/quote')).map((s) => s.url), ['&cycles=2', '&certified=true&cycles=2', ''].map((q) => '/dca/quote?inputMint=a&outputMint=b&amount=1&owner=o' + q))
 })
 
 test('quote ends 1 when the answer gives a minimum under the slippage asked (it was printed as a good quote)', async (t) => {
@@ -860,7 +859,7 @@ test('usage --quote reads GET /v1/usage/quote with --from, --to and --key-id, sh
 test('a router refusal (-32093 at HTTP 200) says what to do by its error.data.code, as carbium.sh\'s guide does; --json carries the code', async (t) => {
   const { run } = await door(t)
   // gasless_quote_stale is a code the router serves that the guide leaves off its final list: quote again.
-  const hints: Array<[string, RegExp]> = [['gasless_payer_unlisted', /^final \(gasless_payer_unlisted\): quoting again does not help; build without fee_payer, or with a payer on Carbium's list$/], ['payer_not_system', /^final \(payer_not_system\): quoting again does not help$/], ['lamports_short', /^final \(lamports_short\): quoting again does not help$/], ['payer_absent', /^final \(payer_absent\): quoting again does not help$/], ['token_frozen', /^final \(token_frozen\): quoting again does not help$/], ['gasless_unsupported', /quote into SOL again without txVersion 1, swapTag 1, maxAccounts, an integrator fee or a dex "xmm" pin, or build without fee_payer/], ['gasless_not_to_sol', /quote into SOL, or build without fee_payer/], ['gasless_out_short', /larger amount or less slippage/], ['swap_tag_unroutable', /without swapTag/], ['gasless_quote_stale', /^no route or an expired quote: quote again/], ['pool_gone', /^no route or an expired quote: quote again/]]
+  const hints: Array<[string, RegExp]> = [['gasless_payer_unlisted', /^final \(gasless_payer_unlisted\): quoting again does not help; build without fee_payer, or with a payer on Carbium's list$/], ['payer_not_system', /^final \(payer_not_system\): quoting again does not help$/], ['lamports_short', /^final \(lamports_short\): quoting again does not help$/], ['payer_absent', /^final \(payer_absent\): quoting again does not help$/], ['token_frozen', /^final \(token_frozen\): quoting again does not help$/], ['gasless_unsupported', /quote into SOL again without txVersion 1, swapTag 1, maxAccounts or an integrator fee, or build without fee_payer/], ['gasless_not_to_sol', /quote into SOL, or build without fee_payer/], ['gasless_out_short', /larger amount or less slippage/], ['swap_tag_unroutable', /without swapTag/], ['gasless_quote_stale', /^no route or an expired quote: quote again/], ['pool_gone', /^no route or an expired quote: quote again/]]
   for (const [code, hint] of hints) {
     const r = await run(['swap', 'build', `refuse:${code}`, 'w'], ENV)
     assert.equal(r.status, 1, r.stderr); noKey(r, code)

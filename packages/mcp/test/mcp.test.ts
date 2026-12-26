@@ -289,17 +289,17 @@ test('a quote refused as too small carries the error data the guide acts on and 
   assert.deepEqual(await data({}), { code: 'dust_amount', why: 'out_within_rounding', min_out_atoms: 11, min_amount_in: 612597353645 }, 'no usd, no USD values')
 })
 
-test('a quote takes 32 venue families, the signing wallet and xmm: the pin, user_pubkey and xmm reach the service, feeSkipped comes back, and 33 labels are refused before any request', async (t) => {
+test('a quote takes 64 venue families, the signing wallet and xmm: the pin, user_pubkey and xmm reach the service, feeSkipped comes back, and 65 labels are refused before any request', async (t) => {
   const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
   const base = await door.start()
   const { client, close } = await connect({ apiKey: SERVICE, ...doorUrls(base) })
   t.after(async () => { await close(); await door.stop() })
-  const dex = Array.from({ length: 32 }, (_, i) => `v${i}`)
+  const dex = Array.from({ length: 64 }, (_, i) => `v${i}`)
   const r = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', dex, user_pubkey: 'w', xmm: 0 } })
   assert.equal(r.isError, undefined, text(r))
   assert.deepEqual((JSON.parse(door.seen[0]!.body) as { params: unknown }).params, { src_mint: 'a', dst_mint: 'b', amount_in: '1', slippage_bps: 50, dex, user_pubkey: 'w', xmm: 0 })
   assert.equal((r.structuredContent as { result: { feeSkipped?: string } }).result.feeSkipped, 'waived')
-  const over = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', dex: [...dex, 'v32'] } })
+  const over = await client.callTool({ name: 'carbium_swap', arguments: { action: 'quote', src_mint: 'a', dst_mint: 'b', amount_in: '1', dex: [...dex, 'v64'] } })
   assert.equal(over.isError, true)
   assert.match(text(over), /Input validation error: Invalid arguments for tool carbium_swap/)
   assert.equal(door.seen.length, 1, 'the refused call sent nothing')
@@ -391,7 +391,7 @@ test('swap and DCA builds: exactly one upstream call each, one unsigned transact
   assert.deepEqual(door.seen.map((s) => `${s.method} ${s.url}`), ['POST /rpc', 'POST /dca/open'])
 })
 
-test('carbium_dca certified: it reaches the quote and the opening, the signer comes back, a quote without cycles or owner is refused here, and nothing carries it unasked (it was dropped without a word)', async (t) => {
+test('carbium_dca: a quote carries the number of buys without certified (they were dropped, and the SOL cost lacked the deposit), the signer of an opening comes back, certified goes out only when it is set, and a quote with it but without cycles or owner is refused here', async (t) => {
   const door = plantedDoor({ serviceKey: SERVICE, accountKey: ACCOUNT })
   const base = await door.start()
   const { client, close } = await connect(doorUrls(base))
@@ -399,18 +399,17 @@ test('carbium_dca certified: it reaches the quote and the opening, the signer co
   const dca = (args: Fixture) => client.callTool({ name: 'carbium_dca', arguments: { inputMint: 'a', outputMint: 'b', ...args } })
   const order = { action: 'build_open', owner: 'o', cycles: 2, totalAmount: '10', intervalSecs: 60 }
   const quote = { action: 'quote', amount: '1' }
-  const own = await dca({ ...order, certified: true })
+  const own = await dca(order)
   assert.deepEqual((own.structuredContent as { result: { signer?: unknown } }).result.signer, { address: 's', certificate: 'Y2VydA==' })
-  await dca({ ...quote, owner: 'o', cycles: 2, certified: true })
+  await dca({ ...order, certified: true })
+  await dca({ ...order, certified: false })
+  for (const args of [{ owner: 'o', cycles: 2 }, { owner: 'o', cycles: 2, certified: true }, { owner: 'o' }]) assert.equal((await dca({ ...quote, ...args })).isError, undefined)
   for (const [args, missing] of [[{ ...quote, owner: 'o', certified: true }, /cycles \(with certified\)/], [{ ...quote, cycles: 2, certified: true }, /owner \(with certified\)/]] as const) {
     const r = await dca(args)
     assert.equal(r.isError, true)
     assert.match(text(r), missing)
   }
-  await dca(order)
-  await dca({ ...order, certified: false })
-  await dca({ ...quote, owner: 'o', cycles: 2 })
-  assert.deepEqual(door.seen.map((s) => (s.method === 'GET' ? s.url : (JSON.parse(s.body) as { certified?: boolean }).certified)), [true, '/dca/quote?inputMint=a&outputMint=b&amount=1&owner=o&certified=true&cycles=2', undefined, undefined, '/dca/quote?inputMint=a&outputMint=b&amount=1&owner=o'])
+  assert.deepEqual(door.seen.map((s) => (s.method === 'GET' ? s.url : (JSON.parse(s.body) as { certified?: boolean }).certified)), [undefined, true, undefined, ...['&cycles=2', '&certified=true&cycles=2', ''].map((q) => '/dca/quote?inputMint=a&outputMint=b&amount=1&owner=o' + q)])
 })
 
 test('carbium_swap refuses a quote whose minimum is under the slippage asked (it was handed on, and the build checked against it)', async (t) => {
@@ -436,7 +435,7 @@ test('a gasless swap build: fee_payer reaches the service, the answer carries th
   assert.deepEqual([res['transaction'], res['feePayer'], res['gaslessAdvanceLamports'], res['gaslessReimburseLamports'], (res['routeRerouted'] as { why: string }).why], ['AQID', PAYER, '1488440', '1507945', 'gasless'])
   // quote.md: final at HTTP 200 for token_*, lamports_short, payer_absent and payer_not_system (the wallet cannot pay), and with fee_payer for gasless_payer_*, gasless_unsupported and gasless_not_to_sol; gasless_out_short wants a larger amount or less slippage; any other code: quote again.
   // gasless_quote_stale is a code the router serves that the guide leaves off its final list: quote again.
-  const hints: Array<[string, RegExp]> = [['gasless_payer_unlisted', /^final \(gasless_payer_unlisted\): quoting again does not help; build without fee_payer, or with a payer on Carbium's list$/], ['payer_not_system', /^final \(payer_not_system\): quoting again does not help$/], ['lamports_short', /^final \(lamports_short\): quoting again does not help$/], ['payer_absent', /^final \(payer_absent\): quoting again does not help$/], ['token_frozen', /^final \(token_frozen\): quoting again does not help$/], ['gasless_unsupported', /quote into SOL again without txVersion 1, swapTag 1, maxAccounts, an integrator fee or a dex "xmm" pin, or build without fee_payer/], ['gasless_not_to_sol', /quote into SOL, or build without fee_payer/], ['gasless_out_short', /larger amount or less slippage/], ['swap_tag_unroutable', /without swapTag/], ['gasless_quote_stale', /^no route or an expired quote: quote again/], ['pool_gone', /^no route or an expired quote: quote again/]]
+  const hints: Array<[string, RegExp]> = [['gasless_payer_unlisted', /^final \(gasless_payer_unlisted\): quoting again does not help; build without fee_payer, or with a payer on Carbium's list$/], ['payer_not_system', /^final \(payer_not_system\): quoting again does not help$/], ['lamports_short', /^final \(lamports_short\): quoting again does not help$/], ['payer_absent', /^final \(payer_absent\): quoting again does not help$/], ['token_frozen', /^final \(token_frozen\): quoting again does not help$/], ['gasless_unsupported', /quote into SOL again without txVersion 1, swapTag 1, maxAccounts or an integrator fee, or build without fee_payer/], ['gasless_not_to_sol', /quote into SOL, or build without fee_payer/], ['gasless_out_short', /larger amount or less slippage/], ['swap_tag_unroutable', /without swapTag/], ['gasless_quote_stale', /^no route or an expired quote: quote again/], ['pool_gone', /^no route or an expired quote: quote again/]]
   for (const [code, hint] of hints) {
     const e = await client.callTool({ name: 'carbium_swap', arguments: { action: 'build', quote_id: `refuse:${code}`, user_pubkey: 'w', fee_payer: PAYER } })
     assert.equal(e.isError, true, code)

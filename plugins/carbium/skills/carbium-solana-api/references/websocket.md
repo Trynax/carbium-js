@@ -128,7 +128,7 @@ Request and reply framing:
 ```json
 > {"jsonrpc":"2.0","id":1,"method":"slotSubscribe"}
 < {"jsonrpc":"2.0","result":719,"id":1}
-< {"jsonrpc":"2.0","method":"slotNotification","params":{"subscription":719,"result":{"slot":454967396,"parent":454967395,"root":454967363}}}
+< {"jsonrpc":"2.0","method":"slotNotification","params":{"subscription":719,"result":{"slot":485971268,"parent":485971267,"root":485971266}}}
 > {"jsonrpc":"2.0","id":2,"method":"slotUnsubscribe","params":[719]}
 < {"jsonrpc":"2.0","result":true,"id":2}
 ```
@@ -137,11 +137,11 @@ Notification `params.result` shapes (the key order in `params` is `subscription`
 
 | Notification | `params.result` |
 |---|---|
-| `slotNotification` | `{"slot":454967396,"parent":454967395,"root":454967363}`: one per slot, about every 220 ms |
+| `slotNotification` | `{"slot":485971268,"parent":485971267,"root":485971266}`: one per slot, about every 220 ms |
 | `rootNotification` | `454967364` (a bare number) |
 | `slotsUpdatesNotification` | `{"type":"firstShredReceived","slot":454967397,"timestamp":1791572468894}`. `type` is one of agave's slot lifecycle types (`firstShredReceived`, `completed`, `createdBank`, `frozen`, `dead`, `optimisticConfirmation`, `root`), with extra fields per type. |
-| `accountNotification` | `{"context":{"slot":454967398},"value":{"lamports":1169280,"data":["ZkAeGwAAAAA=","base64"],"owner":"Sysvar1111111111111111111111111111111111111","executable":false,"rentEpoch":18446744073709551615,"space":40}}`. With `jsonParsed`, `data` is `{"program":…,"parsed":{…},"space":40}`. |
-| `programNotification` | `{"context":{"slot":N},"value":{"pubkey":"<base58>","account":{"lamports":2039280,"data":["<b64>","base64"],"owner":"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA","executable":false,"rentEpoch":18446744073709551615,"space":165}}}` |
+| `accountNotification` | `{"context":{"slot":454967398},"value":{"lamports":1169280,"data":["ZkAeGwAAAAA=","base64"],"owner":"Sysvar1111111111111111111111111111111111111","executable":false,"rentEpoch":18446744073709551615,"space":40}}`. With `jsonParsed`, `data` is `{"program":…,"parsed":{…},"space":40}` for token accounts, mints, sysvars and the other accounts with a parser; a token account's amount is `parsed.info.tokenAmount`. An account no parser knows arrives as `["<b64>","base64"]`, so test `Array.isArray(data)`. A parsed token account notice is mostly 15 to 35% larger than the base64 one, and egress is billed by size. |
+| `programNotification` | `{"context":{"slot":N},"value":{"pubkey":"<base58>","account":{"lamports":2039280,"data":["<b64>","base64"],"owner":"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA","executable":false,"rentEpoch":18446744073709551615,"space":165}}}`. With `jsonParsed`, `data` is as in `accountNotification`; on the Token and Token-2022 programs an account that does not parse is left out, as on a Solana node. |
 | `logsNotification` | `{"context":{"slot":N},"value":{"signature":"<base58>","err":null \| {…},"logs":["Program … invoke [1]", …]}}`. Failed transactions are included (`err` non-null). |
 | `signatureNotification` | `{"context":{"slot":N},"value":{"err":null}}`, or `{"err":{…}}` for a failed transaction. This is the only notification: the subscription ends with it. |
 | `blockNotification` | `{"context":{"slot":N},"value":{"slot":N,"err":null,"block":{"previousBlockhash","blockhash","parentSlot","transactions" or "signatures","rewards","blockTime","blockHeight"}}}` |
@@ -159,7 +159,7 @@ The socket is fed from the API's own stream, not a full validator pubsub. **Tran
   - Vote accounts holding more than 1,000,000 SOL.
 
   For any other account (a smaller vote account, a Meteora DLMM position or bin array, an account of a program that is not in the list) the subscribe is acked, **no notification arrives**, and its 1 credit is refunded at close.
-- To watch a wallet's SOL balance, `accountSubscribe` the wallet and read `value.lamports`. Its token accounts are separate accounts: subscribe each one. To see its transactions, use `logsSubscribe` with `{"mentions":["<wallet>"]}`.
+- To watch a wallet's SOL balance, `accountSubscribe` the wallet and read `value.lamports`. Its token accounts are separate accounts: subscribe each one. To see the transactions that name it, use `logsSubscribe` with `{"mentions":["<wallet>"]}`, and one more for each token account whose payments you follow: a token payment names the recipient's token account.
 - Some programs send large accounts: a Deriverse order book is about 800 KB, 1.1 MB as base64, several times a second. Send a `dataSlice` with only the bytes you need, or read fast enough to keep under the outbound queue's byte bound (Limits).
 
 ### blockSubscribe
@@ -217,7 +217,7 @@ Shape: `{"jsonrpc":"2.0","error":{"code":C,"message":"…","data":{…}?},"id":<
 | -32602 | `blockSubscribe ...`, one message per bad params array, filter, config, commitment, encoding, `transactionDetails`, `showRewards`, `maxSupportedTransactionVersion` or option | none | Bad block params | Fix as the message says; `confirmed` or `finalized` only. |
 | -32602 | `Invalid subscription id.` | none | `signatureUnsubscribe` for an ended or unknown id | Ignore: it is already gone. |
 
-`xUnsubscribe` for an id you do not hold (any method except signature) answers `{"result":false}`. `getVersion` answers `{"solana-core":"<version>","feature-set":0,"carbium":"csocket"}`.
+`xUnsubscribe` for an id you do not hold (any method except signature) answers `{"result":false}`. `getVersion` answers the node's own version, as over HTTP: `{"solana-core":"<version>","feature-set":<number>,"carbium":"csocket"}`.
 
 ### Server close codes
 

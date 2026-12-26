@@ -9,16 +9,16 @@ Contents, with the line each part starts on in this file:
 - Integrator fee (`integratorFee`): line 152
 - `quote`: errors: line 164
   - `-32051` `error.data.why`: what an agent can act on: line 188
-- `swap`: params: line 215
-- `swap`: result: line 224
-- Signing, sending and confirming: line 258
-- `swap`: refusals: line 267
-- Moving off `GET /cq1/quote`: line 289
-- `prices`: line 304
-- `priceSubscribe`: line 314
-- `health`: line 332
-- Quote plans and what counts: line 336
-- Agent checklist (quote plane): line 354
+- `swap`: params: line 219
+- `swap`: result: line 228
+- Signing, sending and confirming: line 262
+- `swap`: refusals: line 271
+- Moving off `GET /cq1/quote`: line 302
+- `prices`: line 317
+- `priceSubscribe`: line 327
+- `health`: line 345
+- Quote plans and what counts: line 349
+- Agent checklist (quote plane): line 367
 
 The quote plane uses JSON-RPC 2.0 over HTTPS at `POST https://services.carbium.sh`, on RPC's endpoint with RPC's key carriers, or with no key at 30 calls a minute per IP address. It has four verbs: `quote`, `swap`, `prices` and `health`. `POST /quote` is not an endpoint, so put the method name in the JSON body. `GET /cq1/quote` is the old path: move to `quote` (see Moving off `GET /cq1/quote`).
 
@@ -156,8 +156,8 @@ Send `integrator_fee_bps` with `integrator_fee_account` on `quote`, and the tran
 - Token and side follow the router fee's rule (the table above); `integratorFee.mint` names the token.
 - Amount: `floor(base × integrator_fee_bps / 10000)`, on the router fee's base (`amount_in` off the input, the gross output off the output). The router fee does not change. `integratorFee` is present whenever the bps is above 0, even when `amount` is `"0"`.
 - Off the input, `srcAmountIn` stays gross and the hop-0 `inAmount` values add up to `amount_in` less both fees. Off the output, `destAmountOut` is net of both.
-- A SOL fee is paid to the wallet in lamports. A token fee is paid to the wallet's associated token account for `integratorFee.mint`, which must already exist: nothing in the transaction creates it.
-- Skipped, never failed: when that token account is missing or cannot receive, or a SOL fee would leave the wallet below the rent-exempt minimum, the fee is not paid, the transaction still lands and the signer keeps the amount. The same holds, for both fees, when the fee is due in an input token that is a Token-2022 mint with a transfer hook program set, frozen by default or non-transferable (the tokens that pay no router fee, above). `integratorFee` shows the amount in every one of these cases.
+- A SOL fee is paid to the wallet in lamports. A token fee is paid to the wallet's associated token account for `integratorFee.mint`. When the wallet has none, the swap opens it and the signer pays its rent, once; `ataCreates` and `rentLamports` count it.
+- Skipped, never failed: when that token account cannot receive, or a SOL fee would leave the wallet below the rent-exempt minimum (a fee under 329,600 lamports to a wallet that holds no SOL), the fee is not paid, the transaction still lands and the signer keeps the amount. The same holds, for both fees, when the fee is due in an input token that is a Token-2022 mint with a transfer hook program set, frozen by default or non-transferable (the tokens that pay no router fee, above). `integratorFee` shows the amount in every one of these cases.
 - Off the output the fee is a share of the output the route actually delivers, so `integratorFee.amount` is an estimate there and exact off the input, where it is what leaves the input: a Token-2022 input mint's own transfer fee is held back from what reaches the wallet.
 - The fee wallet is one more account in the instruction, on v0 and v1, and counts toward `maxAccounts`.
 
@@ -174,8 +174,8 @@ Send `integrator_fee_bps` with `integrator_fee_account` on `quote`, and the tran
 | 401 | -32001 | `unknown api key` / `api key is not enabled for quote` / other key states (see [Key states](https://carbium.sh/skill/account.md)) | Fix the key. Do not retry. |
 | 403 | -32050 | `module not enabled for this account` | The account lacks the quote module. Add it (see the [retry table](https://carbium.sh/skill/account.md)). Do not retry until it is added. |
 | 429 | -32005 | `rate limit exceeded` | Over your rate. A call that fits within 1 s waits and is served instead of getting this. Wait `retry-after-ms` (or `Retry-After`), then retry. |
-| 429 | -32005 | `quote lane capacity exceeded: quote_lane` | More than 8 quote-plane calls were in flight on this key (32 service-wide) and none finished within 3 s. Lower your concurrency, wait `retry-after-ms` (100), then retry. |
-| 429 | -32005 | `free tier limit for your network reached: …` / `free tier at capacity on this node: …` / `free quote plan at capacity: …` | Free quote plan only. Wait `Retry-After`, or buy a plan. Shared budgets: 20 req/s per /24 network (/56 on IPv6), 1,000 req/s per server, and 8 in-flight free quotes. |
+| 429 | -32005 | `quote lane capacity exceeded: quote_lane` | More than 8 quote-plane calls were in flight on this key and none finished within 3 s. Lower your concurrency, wait `retry-after-ms` (100), then retry. |
+| 429 | -32005 | `free tier limit for your network reached: …` / `free tier at capacity on this node: …` / `free quote plan at capacity: …` | Free quote plan only. Wait `Retry-After`, or buy a plan. Free keys on one network share 20 req/s (/24, /56 on IPv6). |
 | 200 | -32051 | `no route` | No path for this pair and size. `error.data` = `{reason, why, direct_why?, message?, srcAmountUsd?, usdUnavailable?}`; act on `why` (table below). `message`: the router's reason, for logs. |
 | 200 | -32053 | `sell exceeds what the curve can pay` | `error.data` = `{code:"sell_exceeds_real_sol", why?, requested?, max_amount_in?, max_out?, real_sol_reserves?, real_quote_reserves?, quote_mint?, srcAmountUsd?, usdUnavailable?}`. An input past what its one pool can pay, any venue family; its `partial` try (`max_amount_in` less 3%) failed too. `max_out` is the most it pays at `max_amount_in`. If `why` is `partial_below_fee`, that part pays less than the transaction costs to land: stop. If `max_amount_in` is 0, nothing pays: stop. With no `why`, that part did not route or the bound moved: quote again well under `max_amount_in`, or stop. |
 | 200 | -32054 | `token has no live pool` | Nothing routes this token (`why:"no_live_pool"`). Stop polling it; check again after minutes, not seconds. |
@@ -208,6 +208,10 @@ Send `integrator_fee_bps` with `integrator_fee_account` on `quote`, and the tran
 | `no_route_in_pinned_dex` | No one-hop route from `src_mint` to `dst_mint` in the families you pinned; a pin never falls back to another venue. With one family pinned, `direct_why` may say: `insufficient_liquidity` (ask less), `zero_floor` (ask more), `accounts_over_cap` (raise `maxAccounts`). | Drop the pin, or pin other families. |
 | `dust_gate` | Every pool for this token holds under 0.001 SOL on its SOL side; a route into this token would drain it. `direct_why` names the pool and its reserve (`pool <address> sol_reserve <n> lamports`). | Stop for this token; check again after minutes, not seconds. |
 | `dust_reserve` | The pool for this pair is under the liquidity floor, whatever the size: its SOL, USDC or USDT side, valued twice, is under USD 500 (Meteora DAMM v2, into the token: the paid-out token side at the pool's price, doubled). | Stop for this pair; check again after minutes, not seconds. |
+| `drained` | A pool of this token was emptied or closed, and no other route is left. | Stop for this pair; check again after minutes, not seconds. |
+| `dead_one_sided` | The Manifest order book for this pair has orders on one side only and has not changed for about a day. | Stop for this pair; check again after minutes, not seconds. |
+| `sell_exceeds_real_quote` | The route runs through several pump pools that cannot pay out this amount. | Try a smaller `amount_in` once; if the amount is tiny, try a larger one. Otherwise stop. |
+| `hook_amount_cap` | The token's transfer hook caps how much can move in one transfer, and this amount is over it. `swap` can answer it too, as `error.data.code`. | Quote a smaller `amount_in`. |
 | `t22_unadmitted` | A Token-2022 mint whose extensions the router has not judged yet. | Retry after a few minutes: the mint then quotes, or answers `t22_void` or `t22_fee_over_cutoff`. |
 | `t22_fee_over_cutoff`, `t22_void`, `lpad_t22_drop`, `unregistered_quote_mint`, `quote_mint_on_curve` | The router's safeguards: a Token-2022 mint it does not admit (a transfer fee over the cutoff, or a mint LaunchLab does not support), a pump curve 3 or more curves from SOL, or a bonding curve that is not chainable. | Stop for this pair. |
 | any other value | No path. | Treat it as `pair_unknown`. |
@@ -231,7 +235,7 @@ Send `integrator_fee_bps` with `integrator_fee_account` on `quote`, and the tran
 | `minAmountOut` | string | The floor the transaction enforces. It equals the quote's `minAmountOut`, after a reroute too. |
 | `computeUnitLimit` | number | The compute limit set in the transaction. |
 | `priorityFeeLamports` | string | The priority fee the transaction pays: `computeUnitLimit × price / 1,000,000`, rounded up on v0 and down on v1 (a v1 transaction carries the fee in lamports in its config). Example: 161,000 CU at 10,000 micro-lamports per CU is 1,610 lamports. |
-| `rentLamports` | string or null | An upper bound on the rent for the token accounts the transaction creates (refundable when they are closed). `null` when unknown. |
+| `rentLamports` | string or null | An upper bound on the rent of every account the transaction opens or grows at the wallet's cost: the token accounts it creates, whose rent comes back when you close them, and a program's own accounts on a wallet's first use of it (Pump's volume account on a first buy), which stay open. `null` when unknown. |
 | `ataCreates` | number | How many token accounts it creates. |
 | `txVersion` | number, present only on a v1 build | `1`. |
 | `routeRerouted` | object, present only after a reroute | `{why, deadPool, quotedOut, reroutedOut, floor}`, the three amounts as strings; see Reroute. |
@@ -247,7 +251,7 @@ Send `integrator_fee_bps` with `integrator_fee_account` on `quote`, and the tran
 
 Without `fee_payer`, a v0 build holds 3 instructions: SetComputeUnitLimit, SetComputeUnitPrice and the router's, on program `cqXpiki8fwAWY72xtzqPLmstzf3MZ4kjJBhRatZrWMs`; some add an idempotent token-account create.
 
-Without `fee_payer`, the swap costs the wallet: the input amount (if the input is SOL), the 5,000-lamport signature fee, `priorityFeeLamports` and `rentLamports`. While it runs, a swap with SOL as input, output or a step in between needs more in the wallet: the rent of a temporary wrapped SOL account (`getMinimumBalanceForRentExemption` of 165 bytes, 754,475 lamports on 25 December 2026), which comes back in the same transaction. A wallet without it is refused `lamports_short`.
+Without `fee_payer`, the swap costs the wallet: the input amount (if the input is SOL), the 5,000-lamport signature fee, `priorityFeeLamports` and `rentLamports`. While it runs, a swap with SOL as input, output or a step in between needs more in the wallet: the rent of a temporary wrapped SOL account (`getMinimumBalanceForRentExemption` of 165 bytes, 754,475 lamports on 25 December 2026), which comes back in the same transaction. A wallet without it can get a transaction that fails, so check for it, or simulate, before you send.
 
 **Fee payer.**
 - Only on a quote to SOL without `txVersion: 1`, `swapTag: 1`, `maxAccounts`, an integrator fee or a `dex: "xmm"` pin (else `gasless_unsupported`; a quote with an xMM leg is built from a fresh route without it). The payer must be on Carbium's list (else `gasless_payer_unlisted`).
@@ -286,6 +290,15 @@ Without `fee_payer`, the swap costs the wallet: the input amount (if the input i
 | -32011 | 503 | `swap upstream ` and one of `timed out` (5 s bound), `unreachable`, `response shape`, `status disagrees with its body`, `response too large`, `read failed`, `not configured` | Retry with backoff. Stop after 4 tries. |
 | -32001 / -32050 / -32005 | 401 / 403 / 429 | as for `quote` | as for `quote` |
 
+Wallet codes of `-32093` at HTTP 200. `swap` does not check every wallet, so a transaction it returns is no proof that the wallet can pay: check, or simulate, before you send.
+
+| error.data.code | Meaning | What to do |
+|---|---|---|
+| `token_short` | The wallet's account for the input token holds less than the input amount. | Quote a smaller `amount_in`, or fund the wallet and quote again. |
+| `token_account_absent` | The wallet has no token account of its own for the input token. | Stop for this wallet until it holds the token. |
+| `token_frozen` | The wallet's account for the input token is frozen. | Stop for this wallet and token. |
+| `gasless_payer_is_user` | `fee_payer` is the same wallet as `user_pubkey`. | Leave out `fee_payer`, or name another payer on Carbium's list. |
+
 ### Moving off `GET /cq1/quote`
 
 Send the same `src_mint`, `dst_mint`, `amount_in` and `slippage_bps` as `quote` params on `POST https://services.carbium.sh`, then call `swap` with the `quoteId`.
@@ -299,7 +312,7 @@ Send the same `src_mint`, `dst_mint`, `amount_in` and `slippage_bps` as `quote` 
 | `feeBps` (the router's plus yours) | `platformFee.feeBps` and `integratorFee.feeBps` |
 | `fee_payer` | `swap`'s `fee_payer`: not with an integrator fee; an unlisted payer or the user is refused, not ignored |
 
-Fees differ: here `integrator_fee_bps` is 0 to 5000, both values or neither, paid in the router fee's token and side, and nothing opens the fee wallet's token account (see Integrator fee).
+Fees differ: here `integrator_fee_bps` is 0 to 5000, both values or neither, paid in the router fee's token and side, and the swap opens the fee wallet's token account when it has none (see Integrator fee).
 
 ### `prices`
 
@@ -345,7 +358,7 @@ Each `quote`, `swap` and `prices` call is one quote (60 cells) against the accou
 | ELITE | $104 | 500 / s |
 
 - Prices are a month, in US dollars; `GET /v1/plans` lists the same in `quote[]`.
-- Concurrency: at most **8 quote-plane calls in flight per key** and 32 service-wide.
+- Concurrency: at most **8 quote-plane calls in flight per key**.
 - Free quote plan: the free budgets in the free-tier 429 row of `quote`: errors also apply; a paid quote plan has none.
 - Quote-plane calls cost **0 credits**; the plan is the meter, so they are answered even when the account's credits are spent. The exception is the live price stream, `priceSubscribe`: free to open, 20 credits per MiB sent. The `sendTransaction`, `getSignatureStatuses` and `getBlockHeight` calls, and the check's `simulateTransaction` (1 credit, one in flight per key), are ordinary RPC and spend credits and RPC rate.
 
