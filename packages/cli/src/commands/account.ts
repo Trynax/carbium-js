@@ -54,6 +54,23 @@ async function withSecretFile<T extends { secret: string }>(ctx: Ctx, path: stri
 }
 const secretOpts = { 'save-as': { type: 'string' as const, value: '<name>', help: 'store the new key under this profile name (default key-<id>)' }, 'secret-file': { type: 'string' as const, value: '<path>', help: 'write the raw key to this new 0600 file instead of, or as well as, the profile' } }
 
+/** Forget every local name for a key after the account API has invalidated it. The caller persists the profile. */
+function removeSavedKeyAliases(ctx: Ctx, keyId: number): void {
+  for (const [name, key] of Object.entries(ctx.profile.serviceKeys ?? {})) {
+    if (key.keyId !== keyId) continue
+    delete ctx.profile.serviceKeys?.[name]
+    if (ctx.profile.defaultServiceKey === name) delete ctx.profile.defaultServiceKey
+  }
+}
+
+/** Keep a valid default, preferring the newly rotated alias when the old default was removed. */
+function chooseDefaultServiceKey(ctx: Ctx, replacement?: string): void {
+  if (ctx.profile.defaultServiceKey && ctx.profile.serviceKeys?.[ctx.profile.defaultServiceKey]) return
+  const name = replacement ?? Object.keys(ctx.profile.serviceKeys ?? {})[0]
+  if (name) ctx.profile.defaultServiceKey = name
+  else delete ctx.profile.defaultServiceKey
+}
+
 register([
   // service keys
   { path: ['keys', 'list'], summary: 'the service keys: id, prefix, name, scope, status, caps (never a value)', access: 'account', run: async (ctx) => (await ctx.account().keys.list()).map((k) => ({ ...k, prefix: k.prefix === null ? null : prefix(k.prefix) })) },
@@ -78,6 +95,8 @@ register([
     path: ['keys', 'rotate'], summary: 'a new value for a service key (the old one stops working); stored, never printed', usage: '<id>', access: 'destructive', scope: 'keys:write', options: secretOpts,
     run: async (ctx) => {
       const keyId = id(ctx, 'usage: carbium keys rotate <id>')
+      const saveAs = ctx.str('save-as')
+      if (saveAs === '') throw new CliError(EXIT.usage, '--save-as needs a nonempty name')
       await ctx.confirm(`rotate key ${keyId}? the current value stops working`)
       const path = ctx.str('secret-file')
       const file = path ? reserve(path) : undefined
@@ -89,7 +108,12 @@ register([
         throw e
       }
       const stored = Object.entries(ctx.profile.serviceKeys ?? {}).find(([, k]) => k.keyId === keyId)?.[0]
-      return { keyId, ...storeServiceKey(ctx, r.raw_key, keyId, undefined, ctx.str('save-as') ?? stored, path && file ? { path, file } : undefined) }
+      const name = saveAs ?? stored ?? (file ? undefined : `key-${keyId}`)
+      removeSavedKeyAliases(ctx, keyId)
+      chooseDefaultServiceKey(ctx, name)
+      const where = storeServiceKey(ctx, r.raw_key, keyId, undefined, saveAs ?? stored, path && file ? { path, file } : undefined)
+      if (!name) ctx.store.save() // --secret-file alone still persists any repaired default
+      return { keyId, ...where }
     },
   },
   {
@@ -98,7 +122,7 @@ register([
       const keyId = id(ctx, 'usage: carbium keys revoke <id>')
       await ctx.confirm(`revoke key ${keyId}?`)
       const r = await ctx.account().keys.revoke(keyId)
-      for (const [name, k] of Object.entries(ctx.profile.serviceKeys ?? {})) if (k.keyId === keyId) { delete ctx.profile.serviceKeys?.[name]; if (ctx.profile.defaultServiceKey === name) delete ctx.profile.defaultServiceKey }
+      removeSavedKeyAliases(ctx, keyId)
       ctx.store.save()
       return r
     },
@@ -108,7 +132,11 @@ register([
     run: async (ctx) => {
       const keyId = id(ctx, 'usage: carbium keys delete <id>')
       await ctx.confirm(`delete key ${keyId}?`)
-      return ctx.account().keys.delete(keyId)
+      const r = await ctx.account().keys.delete(keyId)
+      removeSavedKeyAliases(ctx, keyId)
+      chooseDefaultServiceKey(ctx)
+      ctx.store.save()
+      return r
     },
   },
   { path: ['keys', 'rename'], summary: 'rename a service key ("" clears the name)', usage: '<id> <name>', access: 'write', scope: 'keys:write', run: async (ctx) => ctx.account().keys.rename(id(ctx, 'usage: carbium keys rename <id> <name>'), ctx.positionals[1] ?? '') },
